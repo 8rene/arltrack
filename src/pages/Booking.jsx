@@ -840,6 +840,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
   const [duration,          setDuration]           = useState(initVal('duration',        'duration'));
   // The 12 Hours option is priced by the hours actually booked, so the customer picks how many (1 to 12).
   const [shortHours, setShortHours] = useState(12);
+  const [hoursDraft, setHoursDraft] = useState(null); // what is typed in the hours box while editing (so it can be cleared)
   const [startDate,         setStartDate]          = useState(inboundStartDateIsPast ? '' : inboundStartDate);
   const [startTime,         setStartTime]          = useState(inboundStartDateIsPast ? '' : initVal('startTime', 'startTime'));
   const [endDate,           setEndDate]            = useState(inboundStartDateIsPast ? '' : initVal('endDate',   'endDate'));
@@ -2618,25 +2619,40 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                   {duration === '12 Hours' && (() => {
                     const p12 = pricingOptions.find((p) => p.durationType === '12 Hours');
                     const perHour = p12 ? Number(p12.price) / 12 : 0;
+                    const setHrs = (n) => { setHoursDraft(null); setShortHours(Math.min(12, Math.max(1, n))); };
                     return (
                       <div className="mb-6">
                         <label className="block text-sm font-semibold text-arl-dark mb-1">How many hours?</label>
                         <p className="text-xs sm:text-sm text-gray-500 mb-3">
                           Pick 1 to 12 hours. Your return time is worked out from the hours you pick.
                         </p>
-                        <div className="flex flex-wrap gap-2">
-                          {Array.from({ length: 12 }, (_, i) => i + 1).map((h) => (
-                            <button key={h} type="button" onClick={() => setShortHours(h)}
-                              className={`w-11 h-11 rounded-xl border-2 text-sm font-bold transition-colors ${
-                                shortHours === h ? 'border-arl-secondary bg-blue-50 text-arl-dark' : 'border-gray-300 text-gray-600 hover:border-arl-primary'}`}>
-                              {h}
-                            </button>
-                          ))}
+                        <div className="flex items-center gap-3">
+                          <button type="button" aria-label="Fewer hours" onClick={() => setHrs(shortHours - 1)} disabled={shortHours <= 1}
+                            className="w-11 h-11 rounded-full border-2 border-gray-300 text-xl font-bold text-gray-600 hover:border-arl-primary disabled:opacity-40 disabled:hover:border-gray-300">&minus;</button>
+                          <div className="flex items-baseline justify-center gap-1.5 w-28 h-14 rounded-xl border-2 border-arl-secondary bg-white">
+                            <input type="text" inputMode="numeric" aria-label="Hours"
+                              value={hoursDraft ?? String(shortHours)}
+                              onChange={(e) => {
+                                const t = e.target.value.replace(/\D/g, '').slice(0, 2);
+                                setHoursDraft(t);
+                                if (t !== '') setShortHours(Math.min(12, Math.max(1, Number(t))));
+                              }}
+                              onFocus={(e) => e.target.select()}
+                              onBlur={() => setHoursDraft(null)}
+                              className="w-10 bg-transparent text-right text-lg font-black text-arl-dark outline-none self-center" />
+                            <span className="text-sm text-gray-400 self-center">hrs</span>
+                          </div>
+                          <button type="button" aria-label="More hours" onClick={() => setHrs(shortHours + 1)} disabled={shortHours >= 12}
+                            className="w-11 h-11 rounded-full border-2 border-gray-300 text-xl font-bold text-gray-600 hover:border-arl-primary disabled:opacity-40 disabled:hover:border-gray-300">+</button>
                         </div>
                         {perHour > 0 && (
-                          <p className="text-xs sm:text-sm text-gray-500 mt-2">
-                            ₱{Number(perHour.toFixed(2)).toLocaleString()} per hour &times; {shortHours} hour{shortHours === 1 ? '' : 's'} = <span className="font-black text-arl-dark">₱{Math.round((Number(p12.price) * shortHours) / 12).toLocaleString()}</span> rental
-                          </p>
+                          <div className="mt-3">
+                            <p className="text-sm sm:text-base font-bold text-arl-dark">
+                              Rental: <span className="text-arl-cta">₱{Math.round((Number(p12.price) * shortHours) / 12).toLocaleString()}</span>
+                              <span className="font-medium text-gray-500"> ({shortHours} hr{shortHours === 1 ? '' : 's'} &times; ₱{Math.round(perHour).toLocaleString()})</span>
+                            </p>
+                            <p className="text-xs sm:text-sm text-gray-400">₱{Math.round(perHour).toLocaleString()} per hour</p>
+                          </div>
                         )}
                       </div>
                     );
