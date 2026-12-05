@@ -7,6 +7,7 @@ import { resolveStorePlace } from '../utils/storePlace';
 import { fetchBaseAreaConfig } from '../utils/baseArea';
 import { useToast } from '../context/ToastContext';
 import { useActiveTerms, parseTermsSections, findTermsSection, summarizeTerms } from '../utils/terms';
+import { quoteHours, hoursRangeFor } from '../utils/hourlyRate';
 import gcashLogo  from '../assets/images/GCash_Logo.png';
 import mayaLogo   from '../assets/images/PayMayaLogo.jpg';
 import qrphLogo   from '../assets/images/qr-ph-logo-6f76723590.webp';
@@ -469,7 +470,7 @@ const TRIP_PARTS = [
   {
     key: 'schedule', label: 'Duration & Time',
     title: 'How long, and when?',
-    description: 'Choose your duration first, then your pickup date and time. 12 Hours ends automatically after 12 hours; 22 Hours lets you choose your pickup and return dates. We use these dates to check Number Coding for your locations next.',
+    description: 'Choose your duration first, then your pickup date and time. Pick how many hours you need (1 to 12 on 12 Hours, 22 or more on 22 Hours); the return is worked out for you. We use these dates to check Number Coding for your locations next.',
     points: [
       { level: 'must', headline: 'You choose the time, so make it enough', detail: 'Pick a duration that covers the whole trip, including travel, traffic and rest stops. The system will not estimate your travel time.', ref: 'Rental Time & Destination Selection' },
       { level: 'must', headline: 'Late return is charged per hour', detail: 'Time past your agreed return is billed hourly.', ref: 'Late Return & Penalties' },
@@ -840,6 +841,9 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
   const [duration,          setDuration]           = useState(initVal('duration',        'duration'));
   // The 12 Hours option is priced by the hours actually booked, so the customer picks how many (1 to 12).
   const [shortHours, setShortHours] = useState(12);
+  // Both durations are priced and ended by the hours picked: 12 Hours = 1 to 12 hours, 22 Hours = 22 hours or more.
+  const hourBased = duration === '12 Hours' || duration === '22 Hours';
+  const { min: minHours, max: maxHours } = hoursRangeFor(duration);
   const [hoursDraft, setHoursDraft] = useState(null); // what is typed in the hours box while editing (so it can be cleared)
   const [startDate,         setStartDate]          = useState(inboundStartDateIsPast ? '' : inboundStartDate);
   const [startTime,         setStartTime]          = useState(inboundStartDateIsPast ? '' : initVal('startTime', 'startTime'));
@@ -1110,7 +1114,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
     const timeTooSoon = !dayTooSoon && startDate === earliest.day && !!startTime && startTime < earliest.time;
     if (!dayTooSoon && !timeTooSoon) return;
     if (dayTooSoon) { setStartDate(''); setStartTime(''); setEndDate(''); setEndTime(''); }
-    else { setStartTime(''); setEndTime(''); if (duration === '12 Hours') setEndDate(''); }
+    else { setStartTime(''); setEndTime(''); if (hourBased) setEndDate(''); }
     const noticeKey = `${startDate}|${startTime}|${earliest.day}|${earliest.time}`;
     if (leadNoticeRef.current !== noticeKey) {
       leadNoticeRef.current = noticeKey;
@@ -1237,7 +1241,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
 
   const handleDurationSelect = (dur) => {
     setDuration(dur);
-    setShortHours(12);
+    setShortHours(dur === '22 Hours' ? 22 : 12); setHoursDraft(null);
     setStartDate(''); setStartTime(''); setEndDate(''); setEndTime('');
   };
 
@@ -1389,7 +1393,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
   // For the picked start date, which pickup times (15-minute steps) leave a driver free for the whole trip.
   // A driver who finishes at 7:00 AM with a 2-hour buffer is free again from 9:00 AM. null = no limit.
   // Purely guidance for the clock; the booking itself is checked on the server.
-  const tripHours = duration === '12 Hours' ? shortHours : 22; // shortest trip the chosen duration allows
+  const tripHours = hourBased ? shortHours : 22; // shortest trip the chosen duration allows
   const pickupTimesKey = startDate && duration ? `${startDate}|${tripHours}` : '';
   const [driverTimes, setDriverTimes] = useState({ key: '', times: null });
   useEffect(() => {
@@ -1438,14 +1442,14 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
 
   // The return of a 12 Hours booking is start + the hours picked: recompute it whenever the start or the hours change.
   useEffect(() => {
-    if (duration !== '12 Hours' || !startDate || !startTime) return;
+    if (!hourBased || !startDate || !startTime) return;
     const { endDate: ed, endTime: et } = calcEnd(startDate, startTime, shortHours);
     setEndDate(ed); setEndTime(et);
-  }, [duration, shortHours, startDate, startTime]);
+  }, [hourBased, shortHours, startDate, startTime]);
 
   const handleStartTimeChange = (time) => {
     setStartTime(time);
-    if (duration === '12 Hours' && startDate && time) {
+    if (hourBased && startDate && time) {
       const { endDate: ed, endTime: et } = calcEnd(startDate, time, shortHours);
       setEndDate(ed); setEndTime(et);
     } else if (duration === '22 Hours' && startDate && time) {
@@ -1562,11 +1566,13 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
   // can land on the day after pickup; if that day is unavailable (booked, or the turnaround day next to another booking)
   // the calendar greys it out, so a trip that returns on it must not be bookable. (A 22-hour trip already could not be
   // given an unavailable end by clicking; this closes the same gap for the end that is worked out for the customer.)
-  const returnBlocked = !!endDate && endDate !== startDate && BLOCKED_STATUSES.has(dateStatuses[endDate] || 'available');
-  const returnBlockedMessage = !returnBlocked ? '' :
-    `Your return (${fmt(endDate)}) falls on a date that is unavailable. Pick an earlier pickup time so the trip ends on ${fmt(startDate)}`
-    + (duration === '12 Hours' ? ` (a ${shortHours}-hour trip has to start before ${latestSameDayStart(shortHours)})` : duration === '22 Hours' ? ' (a 22-hour trip has to start before 2:00 AM)' : '')
-    + ', or choose another date.';
+  const returnBlocked = !!endDate && endDate !== startDate && (BLOCKED_STATUSES.has(dateStatuses[endDate] || 'available')
+    || (hourBased && !!startDate && rangeCrossesBlocked(dateStatuses, new Date(`${startDate}T00:00:00`), new Date(`${endDate}T00:00:00`))));
+  const returnBlockedMessage = !returnBlocked ? '' : (hourBased && shortHours >= 24)
+    ? `Your trip from ${fmt(startDate)} to ${fmt(endDate)} includes a date that is unavailable. Pick fewer hours, or choose another pickup date.`
+    : `Your return (${fmt(endDate)}) falls on a date that is unavailable. Pick an earlier pickup time so the trip ends on ${fmt(startDate)}`
+      + (hourBased ? ` (a ${shortHours}-hour trip has to start before ${latestSameDayStart(shortHours)})` : '')
+      + ', or choose another date.';
 
   // GCash, Maya, and QRPH now all go through PayMongo's hosted checkout
   // (redirect flow, like the "GCash Test Payment Page" in test mode)
@@ -1593,8 +1599,8 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
     const status = dateStatuses[key] || 'available';
     if (BLOCKED_STATUSES.has(status) || date < today || (leadActive && key < earliest.day)) return;
 
-    if (duration === '12 Hours') {
-      // 12 hours: end is always auto-calculated from start+time, never
+    if (hourBased) {
+      // Hour-based (12 or 22 Hours): end is always auto-calculated from start+time, never
       // independently pickable — so a click on the End calendar (idx 1)
       // must do nothing, not silently overwrite the start date. This was
       // the bug: previously any click here fell through to setStartDate()
@@ -1692,12 +1698,12 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
             // different reasons: 12-Hour mode never has an independent end
             // date at all (it's auto-calculated); 22-Hour mode's end date
             // is real, but meaningless with no start date to be relative to.
-            const endCalendarLocked = idx === 1 && (duration === '12 Hours' || (duration === '22 Hours' && !startDate));
+            const endCalendarLocked = idx === 1 && (hourBased || (duration === '22 Hours' && !startDate));
             // Same-day End is invalid in 22-Hour mode — a 22-hour block never
             // fits inside the calendar day it starts on for any realistic
             // pickup time. This is the exact cell that produced "0 day(s)
             // billed" when clicked, so it's shown disabled instead.
-            const sameDayEndInvalid = idx === 1 && duration === '22 Hours' && isStart && !wraps22(startTime);
+            const sameDayEndInvalid = false; // hour-based: the return is worked out from the hours, never clicked
             const interactionDisabled = isBlocked || endCalendarLocked || sameDayEndInvalid;
 
             let cls = `text-center text-xs sm:text-sm py-1 sm:py-2 rounded-lg sm:rounded-xl transition-all font-medium relative `;
@@ -1737,7 +1743,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                 key={i}
                 type="button"
                 className={cls}
-                title={isTooSoon ? tooSoonLabel : !isPast && ds !== 'available' ? style.label : (noDriverDay ? NO_DRIVER_DAY_LABEL : partialDriverDay ? PARTIAL_DRIVER_DAY_LABEL : sameDayEndInvalid ? 'Return date must be after your start date' : endCalendarLocked ? (duration === '12 Hours' ? 'Auto-calculated from pickup time' : 'Pick a start date first') : undefined)}
+                title={isTooSoon ? tooSoonLabel : !isPast && ds !== 'available' ? style.label : (noDriverDay ? NO_DRIVER_DAY_LABEL : partialDriverDay ? PARTIAL_DRIVER_DAY_LABEL : sameDayEndInvalid ? 'Return date must be after your start date' : endCalendarLocked ? (hourBased ? 'Auto-calculated from pickup time' : 'Pick a start date first') : undefined)}
                 onClick={() => !interactionDisabled && handleDayClick(date, idx)}
                 onMouseEnter={() => { if (startDO && !endDO && !interactionDisabled) setHoverDate(date); }}
                 onMouseLeave={() => setHoverDate(null)}
@@ -2150,7 +2156,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
         if (response.status === 400 && data.code === 'LEAD_TIME') {
           const floor = new Date(data.earliestPickup).getTime();
           if (Number.isFinite(floor)) setServerFloorMs(floor);
-          setStartTime(''); setEndTime(''); if (duration === '12 Hours') setEndDate('');
+          setStartTime(''); setEndTime(''); if (hourBased) setEndDate('');
           setCurrentStep(2);
           setTripPart(PART.schedule);
           showToast(data.message || 'That pickup is too soon. Please choose a later time.');
@@ -2602,12 +2608,12 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                             onClick={() => handleDurationSelect(p.durationType)}
                             className={`px-3 sm:px-4 py-3 sm:py-4 rounded-xl border-2 text-left transition-colors ${
                               duration === p.durationType ? 'border-arl-secondary bg-blue-50' : 'border-gray-300 hover:border-arl-primary'}`}>
-                            <div className="text-sm sm:text-base font-bold text-arl-dark">{p.durationType} / day</div>
+                            <div className="text-sm sm:text-base font-bold text-arl-dark">{p.durationType}</div>
                             <div className="text-arl-cta text-lg sm:text-xl font-black mt-1">₱{Number(p.price).toLocaleString()}</div>
                             <div className="text-[11px] sm:text-xs text-gray-400 mt-1">
                               {p.durationType === '12 Hours'
-                                ? 'End time auto-calculated.'
-                                : 'Pick start + end date/time. ~2 calendar days.'}
+                                ? 'Pick 1 to 12 hours.'
+                                : p.durationType === '22 Hours' ? 'Pick 22 hours or more.' : 'End time auto-calculated.'}
                             </div>
                           </button>
                         ))}
@@ -2616,42 +2622,65 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                     {errors.duration && <p className="text-arl-cta text-xs mt-2">{errors.duration}</p>}
                   </div>
 
-                  {duration === '12 Hours' && (() => {
-                    const p12 = pricingOptions.find((p) => p.durationType === '12 Hours');
-                    const perHour = p12 ? Number(p12.price) / 12 : 0;
-                    const setHrs = (n) => { setHoursDraft(null); setShortHours(Math.min(12, Math.max(1, n))); };
+                  {hourBased && (() => {
+                    const q = quoteHours(pricingOptions, shortHours);
+                    const money = (n) => `₱${Math.round(n).toLocaleString()}`;
+                    const clamp = (n) => Math.min(maxHours, Math.max(minHours, n));
+                    const setHrs = (n) => { setHoursDraft(null); setShortHours(clamp(n)); };
+                    const chips = duration === '22 Hours' ? [22, 24, 36, 48, 72, 120] : [];
+                    const typedTooLow = hoursDraft !== null && hoursDraft !== '' && Number(hoursDraft) < minHours;
                     return (
                       <div className="mb-6">
                         <label className="block text-sm font-semibold text-arl-dark mb-1">How many hours?</label>
                         <p className="text-xs sm:text-sm text-gray-500 mb-3">
-                          Pick 1 to 12 hours. Your return time is worked out from the hours you pick.
+                          {duration === '22 Hours'
+                            ? `Pick ${minHours} hours or more (up to ${maxHours}). Your return time is worked out from the hours you pick.`
+                            : `Pick ${minHours} to ${maxHours} hours. Your return time is worked out from the hours you pick.`}
                         </p>
+                        {chips.length > 0 && (
+                          <div className="flex flex-wrap gap-2 mb-3">
+                            {chips.map((h) => (
+                              <button key={h} type="button" onClick={() => setHrs(h)}
+                                className={`px-3 h-9 rounded-full border-2 text-sm font-bold transition-colors ${
+                                  shortHours === h && hoursDraft === null ? 'border-arl-secondary bg-blue-50 text-arl-dark' : 'border-gray-300 text-gray-600 hover:border-arl-primary'}`}>
+                                {h} hrs
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         <div className="flex items-center gap-3">
-                          <button type="button" aria-label="Fewer hours" onClick={() => setHrs(shortHours - 1)} disabled={shortHours <= 1}
+                          <button type="button" aria-label="Fewer hours" onClick={() => setHrs(shortHours - 1)} disabled={shortHours <= minHours}
                             className="w-11 h-11 rounded-full border-2 border-gray-300 text-xl font-bold text-gray-600 hover:border-arl-primary disabled:opacity-40 disabled:hover:border-gray-300">&minus;</button>
-                          <div className="flex items-baseline justify-center gap-1.5 w-28 h-14 rounded-xl border-2 border-arl-secondary bg-white">
+                          <div className="flex items-baseline justify-center gap-1.5 w-32 h-14 rounded-xl border-2 border-arl-secondary bg-white">
                             <input type="text" inputMode="numeric" aria-label="Hours"
                               value={hoursDraft ?? String(shortHours)}
                               onChange={(e) => {
-                                const t = e.target.value.replace(/\D/g, '').slice(0, 2);
+                                const t = e.target.value.replace(/\D/g, '').slice(0, 3);
                                 setHoursDraft(t);
-                                if (t !== '') setShortHours(Math.min(12, Math.max(1, Number(t))));
+                                if (t !== '' && Number(t) >= minHours) setShortHours(clamp(Number(t)));
                               }}
                               onFocus={(e) => e.target.select()}
-                              onBlur={() => setHoursDraft(null)}
-                              className="w-10 bg-transparent text-right text-lg font-black text-arl-dark outline-none self-center" />
+                              onBlur={() => { if (hoursDraft !== null && hoursDraft !== '') setShortHours(clamp(Number(hoursDraft))); setHoursDraft(null); }}
+                              className="w-12 bg-transparent text-right text-lg font-black text-arl-dark outline-none self-center" />
                             <span className="text-sm text-gray-400 self-center">hrs</span>
                           </div>
-                          <button type="button" aria-label="More hours" onClick={() => setHrs(shortHours + 1)} disabled={shortHours >= 12}
+                          <button type="button" aria-label="More hours" onClick={() => setHrs(shortHours + 1)} disabled={shortHours >= maxHours}
                             className="w-11 h-11 rounded-full border-2 border-gray-300 text-xl font-bold text-gray-600 hover:border-arl-primary disabled:opacity-40 disabled:hover:border-gray-300">+</button>
                         </div>
-                        {perHour > 0 && (
+                        {typedTooLow && <p className="text-xs text-arl-cta mt-2">The minimum is {minHours} hour{minHours === 1 ? '' : 's'}.</p>}
+                        {q.total > 0 && (
                           <div className="mt-3">
                             <p className="text-sm sm:text-base font-bold text-arl-dark">
-                              Rental: <span className="text-arl-cta">₱{Math.round((Number(p12.price) * shortHours) / 12).toLocaleString()}</span>
-                              <span className="font-medium text-gray-500"> ({shortHours} hr{shortHours === 1 ? '' : 's'} &times; ₱{Math.round(perHour).toLocaleString()})</span>
+                              Rental: <span className="text-arl-cta">{money(q.total)}</span>
+                              <span className="font-medium text-gray-500">
+                                {' '}({q.extraHours > 0
+                                  ? `${money(q.tierPrice)} for ${q.tierHours} hrs + ${q.extraHours} hr${q.extraHours === 1 ? '' : 's'} × ${money(q.rate)}`
+                                  : q.atEnd ? `${q.tierHours} hrs`
+                                  : q.baseHours === 0 ? `${shortHours} hr${shortHours === 1 ? '' : 's'} × ${money(q.rate)}`
+                                  : `${money(q.basePrice)} for ${q.baseHours} hrs + ${shortHours - q.baseHours} hr${shortHours - q.baseHours === 1 ? '' : 's'} × ${money(q.rate)}`})
+                              </span>
                             </p>
-                            <p className="text-xs sm:text-sm text-gray-400">₱{Math.round(perHour).toLocaleString()} per hour</p>
+                            <p className="text-xs sm:text-sm text-gray-400">{money(q.rate)} per hour</p>
                           </div>
                         )}
                       </div>
@@ -2879,15 +2908,10 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                   {duration && (
                     <div className="mb-6">
                       <label className="block text-sm font-semibold text-arl-dark mb-1">
-                        {duration === '22 Hours' ? 'Pickup & Return Dates' : 'Pickup Date'}
+                        Pickup Date
                       </label>
                       <p className="text-xs text-gray-500 mb-3">
-                        {duration === '22 Hours'
-                          ? (startDate && endDate)
-                            ? `${fmt(startDate)} → ${fmt(endDate)} · ${days} day(s) billed`
-                            : 'Left calendar picks your start date, right calendar picks your end date.'
-                          : 'Click any available date. End time auto-calculated.'
-                        }
+                        {'Click any available date. The return is worked out from your hours.'}
                       </p>
                       {leadActive && (
                         <div role="note" className="mb-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs sm:text-sm text-amber-900">
@@ -2933,23 +2957,13 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                       )}
 
                       {/* Auto-end banner */}
-                      {duration === '12 Hours' && startDate && startTime && endDate && endTime && !returnBlocked && (
+                      {hourBased && startDate && startTime && endDate && endTime && !returnBlocked && (
                         <div className="mt-3 sm:mt-4 bg-green-50 border-2 border-green-200 rounded-xl p-2.5 sm:p-4 flex items-center gap-2.5 sm:gap-4">
                           <div>
                             <p className="text-[10px] sm:text-xs text-green-600 font-semibold uppercase tracking-wide mb-0.5">Auto End ({shortHours} {shortHours === 1 ? 'hr' : 'hrs'})</p>
                             <p className="text-sm sm:text-base font-black text-green-700">{fmt(endDate)}</p>
                             <p className="text-xs sm:text-sm text-green-600">{(() => { const [h,m]=endTime.split(':').map(Number); const ampm=h>=12?'PM':'AM'; return `${((h%12)||12)}:${String(m).padStart(2,'0')} ${ampm}`; })()}</p>
                             <p className="text-[10px] sm:text-xs text-green-500 mt-1">{days} day(s) · ₱{total.toLocaleString()}</p>
-                          </div>
-                        </div>
-                      )}
-                      {duration === '22 Hours' && startDate && startTime && endDate && endTime && !returnBlocked && (
-                        <div className="mt-3 sm:mt-4 bg-green-50 border-2 border-green-200 rounded-xl p-2.5 sm:p-4 flex items-center gap-2.5 sm:gap-4">
-                          <div>
-                            <p className="text-[10px] sm:text-xs text-green-600 font-semibold uppercase tracking-wide mb-0.5">Auto End (22 hrs)</p>
-                            <p className="text-[10px] sm:text-xs text-green-500">{fmt(startDate)} →</p>
-                            <p className="text-sm sm:text-base font-black text-green-700">{fmt(endDate)} {(() => { const [h,m]=endTime.split(':').map(Number); const ampm=h>=12?'PM':'AM'; return `${((h%12)||12)}:${String(m).padStart(2,'0')} ${ampm}`; })()}</p>
-                            <p className="text-[10px] sm:text-xs text-green-500 mt-1">{diffHrs > 0 ? `${diffHrs.toFixed(0)}h · ${days} day(s) · ₱${total.toLocaleString()}` : ''}</p>
                           </div>
                         </div>
                       )}
@@ -3366,7 +3380,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                       ['Vehicle',       selectedCar?.name],
                       ['Type',          [selectedCar?.bodyType, selectedCar?.transmission, selectedCar?.fuelType].filter(Boolean).join(' · ')],
                       ['Service',       serviceType],
-                      ['Duration',      duration === '12 Hours' ? `${shortHours} hour${shortHours === 1 ? '' : 's'}` : (duration ? `${duration}/day` : '-')],
+                      ['Duration',      hourBased ? `${shortHours} hour${shortHours === 1 ? '' : 's'}` : (duration ? `${duration}/day` : '-')],
                       ['Start',         `${fmt(startDate)} ${fmt12(startTime)}`],
                       ['End (auto)',     `${fmt(endDate)} ${fmt12(endTime)}`],
                       ['Days',          `${days} day(s)`],
@@ -3465,7 +3479,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                 {[
                   ['Vehicle',    selectedCar?.name || '-'],
                   ['Service',    serviceType || '-'],
-                  ['Duration',   duration === '12 Hours' ? `${shortHours} hour${shortHours === 1 ? '' : 's'}` : (duration ? `${duration}/day` : '-')],
+                  ['Duration',   hourBased ? `${shortHours} hour${shortHours === 1 ? '' : 's'}` : (duration ? `${duration}/day` : '-')],
                   ['Start',      startDate && startTime ? `${fmt(startDate)} ${fmt12(startTime)}` : '-'],
                   ['End (auto)', endDate && endTime ? `${fmt(endDate)} ${fmt12(endTime)}` : '-'],
                   ['Days',       days ? `${days} day(s)` : '-'],
