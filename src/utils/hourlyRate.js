@@ -14,10 +14,12 @@ export const carHourlyRate = (car) =>
 
 export const MIN_HOURS = 12;
 
-// Hours a rental can be booked for, per duration option: "12 Hours" = 1 to 12 hours, "22 Hours" = 22 hours or more.
+// Hours a rental can be booked for: 1 to 216.
 // 216 hours = 9 days (the server refuses 10 or more billable days).
 export const MAX_HOURS = 216;
-export const hoursRangeFor = (durationType) => (durationType === "22 Hours" ? { min: 22, max: MAX_HOURS } : { min: 1, max: 12 });
+// No minimum beyond 1 hour: up to 12 hours is the "12 Hours" option, anything more moves to "22 Hours" by itself.
+export const hoursRangeFor = () => ({ min: 1, max: MAX_HOURS });
+export const durationForHours = (hours) => (hours <= 12 ? "12 Hours" : "22 Hours");
 
 // Same rule as quoteHourlyTiers() in the backend (utils/pricing.js). Prices are TIERS: a tier's price is what the rental
 // costs at its LAST hour, and its hourly rate is what it adds over the tier below it.
@@ -44,3 +46,4 @@ export const quoteHours = (pricing = [], hours) => {
   if (h === t.hours) return { ...info, extraHours: 0, atEnd: true, total: t.price };
   return { ...info, extraHours: 0, atEnd: false, total: basePrice + Math.round((span * (h - baseHours)) / (t.hours - baseHours)) };
 };
+

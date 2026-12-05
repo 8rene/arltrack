@@ -7,7 +7,7 @@ import { resolveStorePlace } from '../utils/storePlace';
 import { fetchBaseAreaConfig } from '../utils/baseArea';
 import { useToast } from '../context/ToastContext';
 import { useActiveTerms, parseTermsSections, findTermsSection, summarizeTerms } from '../utils/terms';
-import { quoteHours, hoursRangeFor } from '../utils/hourlyRate';
+import { quoteHours, hoursRangeFor, durationForHours } from '../utils/hourlyRate';
 import gcashLogo  from '../assets/images/GCash_Logo.png';
 import mayaLogo   from '../assets/images/PayMayaLogo.jpg';
 import qrphLogo   from '../assets/images/qr-ph-logo-6f76723590.webp';
@@ -470,7 +470,7 @@ const TRIP_PARTS = [
   {
     key: 'schedule', label: 'Duration & Time',
     title: 'How long, and when?',
-    description: 'Choose your duration first, then your pickup date and time. Pick how many hours you need (1 to 12 on 12 Hours, 22 or more on 22 Hours); the return is worked out for you. We use these dates to check Number Coding for your locations next.',
+    description: 'Choose your duration first, then your pickup date and time. Pick how many hours you need: up to 12 hours is 12 Hours, and more than 12 moves to 22 Hours by itself. The return is worked out for you. We use these dates to check Number Coding for your locations next.',
     points: [
       { level: 'must', headline: 'You choose the time, so make it enough', detail: 'Pick a duration that covers the whole trip, including travel, traffic and rest stops. The system will not estimate your travel time.', ref: 'Rental Time & Destination Selection' },
       { level: 'must', headline: 'Late return is charged per hour', detail: 'Time past your agreed return is billed hourly.', ref: 'Late Return & Penalties' },
@@ -841,7 +841,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
   const [duration,          setDuration]           = useState(initVal('duration',        'duration'));
   // The 12 Hours option is priced by the hours actually booked, so the customer picks how many (1 to 12).
   const [shortHours, setShortHours] = useState(12);
-  // Both durations are priced and ended by the hours picked: 12 Hours = 1 to 12 hours, 22 Hours = 22 hours or more.
+  // Both durations are priced and ended by the hours picked. Up to 12 hours is "12 Hours"; going past 12 moves to "22 Hours" by itself.
   const hourBased = duration === '12 Hours' || duration === '22 Hours';
   const { min: minHours, max: maxHours } = hoursRangeFor(duration);
   const [hoursDraft, setHoursDraft] = useState(null); // what is typed in the hours box while editing (so it can be cleared)
@@ -2612,8 +2612,8 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                             <div className="text-arl-cta text-lg sm:text-xl font-black mt-1">₱{Number(p.price).toLocaleString()}</div>
                             <div className="text-[11px] sm:text-xs text-gray-400 mt-1">
                               {p.durationType === '12 Hours'
-                                ? 'Pick 1 to 12 hours.'
-                                : p.durationType === '22 Hours' ? 'Pick 22 hours or more.' : 'End time auto-calculated.'}
+                                ? 'Up to 12 hours.'
+                                : p.durationType === '22 Hours' ? 'More than 12 hours.' : 'End time auto-calculated.'}
                             </div>
                           </button>
                         ))}
@@ -2626,30 +2626,21 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                     const q = quoteHours(pricingOptions, shortHours);
                     const money = (n) => `₱${Math.round(n).toLocaleString()}`;
                     const clamp = (n) => Math.min(maxHours, Math.max(minHours, n));
-                    const setHrs = (n) => { setHoursDraft(null); setShortHours(clamp(n)); };
-                    const chips = duration === '22 Hours' ? [22, 24, 36, 48, 72, 120] : [];
-                    const typedTooLow = hoursDraft !== null && hoursDraft !== '' && Number(hoursDraft) < minHours;
+                    // Going past 12 hours moves to 22 Hours by itself (and back to 12 Hours at 12 or fewer), when the car has both.
+                    const setHrs = (n0) => {
+                      const n = clamp(n0);
+                      setShortHours(n);
+                      const nd = durationForHours(n);
+                      if (nd !== duration && pricingOptions.some((p) => p.durationType === nd)) setDuration(nd);
+                    };
                     return (
                       <div className="mb-6">
                         <label className="block text-sm font-semibold text-arl-dark mb-1">How many hours?</label>
                         <p className="text-xs sm:text-sm text-gray-500 mb-3">
-                          {duration === '22 Hours'
-                            ? `Pick ${minHours} hours or more (up to ${maxHours}). Your return time is worked out from the hours you pick.`
-                            : `Pick ${minHours} to ${maxHours} hours. Your return time is worked out from the hours you pick.`}
+                          Pick 1 to {maxHours} hours. Your return time is worked out from the hours you pick.
                         </p>
-                        {chips.length > 0 && (
-                          <div className="flex flex-wrap gap-2 mb-3">
-                            {chips.map((h) => (
-                              <button key={h} type="button" onClick={() => setHrs(h)}
-                                className={`px-3 h-9 rounded-full border-2 text-sm font-bold transition-colors ${
-                                  shortHours === h && hoursDraft === null ? 'border-arl-secondary bg-blue-50 text-arl-dark' : 'border-gray-300 text-gray-600 hover:border-arl-primary'}`}>
-                                {h} hrs
-                              </button>
-                            ))}
-                          </div>
-                        )}
                         <div className="flex items-center gap-3">
-                          <button type="button" aria-label="Fewer hours" onClick={() => setHrs(shortHours - 1)} disabled={shortHours <= minHours}
+                          <button type="button" aria-label="Fewer hours" onClick={() => { setHoursDraft(null); setHrs(shortHours - 1); }} disabled={shortHours <= minHours}
                             className="w-11 h-11 rounded-full border-2 border-gray-300 text-xl font-bold text-gray-600 hover:border-arl-primary disabled:opacity-40 disabled:hover:border-gray-300">&minus;</button>
                           <div className="flex items-baseline justify-center gap-1.5 w-32 h-14 rounded-xl border-2 border-arl-secondary bg-white">
                             <input type="text" inputMode="numeric" aria-label="Hours"
@@ -2657,17 +2648,16 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                               onChange={(e) => {
                                 const t = e.target.value.replace(/\D/g, '').slice(0, 3);
                                 setHoursDraft(t);
-                                if (t !== '' && Number(t) >= minHours) setShortHours(clamp(Number(t)));
+                                if (t !== '' && Number(t) >= minHours) setHrs(Number(t));
                               }}
                               onFocus={(e) => e.target.select()}
-                              onBlur={() => { if (hoursDraft !== null && hoursDraft !== '') setShortHours(clamp(Number(hoursDraft))); setHoursDraft(null); }}
+                              onBlur={() => setHoursDraft(null)}
                               className="w-12 bg-transparent text-right text-lg font-black text-arl-dark outline-none self-center" />
                             <span className="text-sm text-gray-400 self-center">hrs</span>
                           </div>
-                          <button type="button" aria-label="More hours" onClick={() => setHrs(shortHours + 1)} disabled={shortHours >= maxHours}
+                          <button type="button" aria-label="More hours" onClick={() => { setHoursDraft(null); setHrs(shortHours + 1); }} disabled={shortHours >= maxHours}
                             className="w-11 h-11 rounded-full border-2 border-gray-300 text-xl font-bold text-gray-600 hover:border-arl-primary disabled:opacity-40 disabled:hover:border-gray-300">+</button>
                         </div>
-                        {typedTooLow && <p className="text-xs text-arl-cta mt-2">The minimum is {minHours} hour{minHours === 1 ? '' : 's'}.</p>}
                         {q.total > 0 && (
                           <div className="mt-3">
                             <p className="text-sm sm:text-base font-bold text-arl-dark">
