@@ -2635,7 +2635,7 @@ const BookingPage = ({ user = null, userDetails = null, onUserDetailsUpdate }) =
                         </div>
                         {perHour > 0 && (
                           <p className="text-xs sm:text-sm text-gray-500 mt-2">
-                            ₱{Number(perHour.toFixed(2)).toLocaleString()} per hour &times; {shortHours} hour{shortHours === 1 ? '' : 's'} = <span className="font-black text-arl-dark">₱{Math.round(perHour * shortHours).toLocaleString()}</span> rental
+                            ₱{Number(perHour.toFixed(2)).toLocaleString()} per hour &times; {shortHours} hour{shortHours === 1 ? '' : 's'} = <span className="font-black text-arl-dark">₱{Math.round((Number(p12.price) * shortHours) / 12).toLocaleString()}</span> rental
                           </p>
                         )}
                       </div>
